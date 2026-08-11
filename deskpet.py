@@ -3,11 +3,74 @@ import random
 import threading
 from PyQt5.QtWidgets import (QApplication, QWidget, QLabel, QPushButton, 
                              QVBoxLayout, QHBoxLayout, QLineEdit, QSlider,
-                             QMenu, QAction, QGridLayout)
-from PyQt5.QtCore import Qt, QTimer, QPoint
+                             QMenu, QAction, QGridLayout, QSizePolicy)
+from PyQt5.QtCore import Qt, QTimer, QPoint, pyqtSignal
 from PyQt5.QtGui import QPixmap, QFont
 
 from dialogue import yuri_think
+
+
+class ZoomSlider(QWidget):
+    """常驻右下角的缩放滑块控件"""
+    valueChanged = pyqtSignal(int)
+    
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.initUI()
+        
+    def initUI(self):
+        self.setFixedSize(180, 44)
+        self.setStyleSheet("""
+            QWidget {
+                background-color: rgba(240, 235, 225, 240);
+                border: 2px solid rgba(180, 150, 170, 200);
+                border-radius: 22px;
+            }
+        """)
+        
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 4, 10, 4)
+        layout.setSpacing(6)
+        
+        minus_label = QLabel("−")
+        minus_label.setFont(QFont("Microsoft YaHei", 14))
+        minus_label.setStyleSheet("color: #281928;")
+        layout.addWidget(minus_label)
+        
+        self.slider = QSlider(Qt.Horizontal)
+        self.slider.setRange(40, 160)
+        self.slider.setValue(100)
+        self.slider.setStyleSheet("""
+            QSlider::groove:horizontal {
+                height: 6px;
+                background: rgba(180, 150, 170, 150);
+                border-radius: 3px;
+            }
+            QSlider::handle:horizontal {
+                background: rgba(150, 120, 170, 200);
+                width: 16px;
+                height: 16px;
+                margin: -5px 0;
+                border-radius: 8px;
+            }
+            QSlider::handle:horizontal:hover {
+                background: rgba(130, 100, 150, 230);
+            }
+        """)
+        self.slider.valueChanged.connect(self.valueChanged.emit)
+        layout.addWidget(self.slider)
+        
+        plus_label = QLabel("+")
+        plus_label.setFont(QFont("Microsoft YaHei", 14))
+        plus_label.setStyleSheet("color: #281928;")
+        layout.addWidget(plus_label)
+    
+    def setValue(self, value):
+        self.slider.setValue(value)
+    
+    def value(self):
+        return self.slider.value()
+
 
 class YuriDesktop(QWidget):
     def __init__(self):
@@ -20,7 +83,9 @@ class YuriDesktop(QWidget):
         self.setWindowTitle("优里 · 桌宠")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setFixedSize(280, 400)
+        self.base_width = 280
+        self.base_height = 400
+        self.setFixedSize(self.base_width, self.base_height)
 
         self.font = QFont("Microsoft YaHei", 12)
         self.bubble_font = QFont("Microsoft YaHei", 11)
@@ -96,6 +161,11 @@ class YuriDesktop(QWidget):
         self.send_btn.hide()
         control_layout.addWidget(self.send_btn)
 
+        self.zoom_slider = ZoomSlider(self)
+        self.zoom_slider.valueChanged.connect(self.on_zoom_slider)
+        self.zoom_slider.hide()
+        control_layout.addWidget(self.zoom_slider)
+
         self.plus_btn = QPushButton("+", control_widget)
         self.plus_btn.setFixedSize(40, 40)
         self.plus_btn.setFont(QFont("Microsoft YaHei", 22, QFont.Bold))
@@ -143,14 +213,11 @@ class YuriDesktop(QWidget):
         self.zoom_action = QAction("🔍 缩放", self)
         self.zoom_action.triggered.connect(self.toggle_zoom)
         self.exit_action = QAction("❌ 退出", self)
-        # 修复：直接退出应用程序
         self.exit_action.triggered.connect(QApplication.quit)
         self.menu.addAction(self.chat_action)
         self.menu.addAction(self.zoom_action)
         self.menu.addSeparator()
         self.menu.addAction(self.exit_action)
-
-        self.zoom_window = None
 
     def initVars(self):
         self.dragging = False
@@ -192,7 +259,10 @@ class YuriDesktop(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
-            if not self.plus_btn.geometry().contains(event.pos()) and not self.input_box.geometry().contains(event.pos()):
+            # 排除加号按钮、输入框和缩放滑块区域
+            if (not self.plus_btn.geometry().contains(event.pos()) and 
+                not self.input_box.geometry().contains(event.pos()) and
+                not self.zoom_slider.geometry().contains(event.pos())):
                 self.dragging = True
                 self.drag_pos = event.globalPos() - self.frameGeometry().topLeft()
                 if not self.is_processing:
@@ -218,67 +288,15 @@ class YuriDesktop(QWidget):
             self.input_box.setFocus()
 
     def toggle_zoom(self):
-        if self.zoom_window is not None:
-            self.zoom_window.close()
-            self.zoom_window = None
-            return
-        self.create_zoom_window()
-
-    def create_zoom_window(self):
-        self.zoom_window = QWidget(self, Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.Tool)
-        self.zoom_window.setWindowTitle("缩放")
-        self.zoom_window.setFixedSize(200, 50)
-        self.zoom_window.setStyleSheet("""
-            QWidget {
-                background-color: rgba(240, 235, 225, 240);
-                border: 2px solid rgba(180, 150, 170, 200);
-                border-radius: 16px;
-            }
-        """)
-        layout = QHBoxLayout(self.zoom_window)
-        layout.setContentsMargins(12, 6, 12, 6)
-
-        minus_label = QLabel("−")
-        minus_label.setFont(QFont("Microsoft YaHei", 16))
-        minus_label.setStyleSheet("color: #281928;")
-        layout.addWidget(minus_label)
-
-        slider = QSlider(Qt.Horizontal)
-        slider.setRange(40, 160)
-        slider.setValue(int(self.scale_factor * 100))
-        slider.setStyleSheet("""
-            QSlider::groove:horizontal {
-                height: 6px;
-                background: rgba(180, 150, 170, 150);
-                border-radius: 3px;
-            }
-            QSlider::handle:horizontal {
-                background: rgba(150, 120, 170, 200);
-                width: 16px;
-                height: 16px;
-                margin: -5px 0;
-                border-radius: 8px;
-            }
-            QSlider::handle:horizontal:hover {
-                background: rgba(130, 100, 150, 230);
-            }
-        """)
-        slider.valueChanged.connect(self.on_zoom_slider)
-        layout.addWidget(slider)
-
-        plus_label = QLabel("+")
-        plus_label.setFont(QFont("Microsoft YaHei", 16))
-        plus_label.setStyleSheet("color: #281928;")
-        layout.addWidget(plus_label)
-
-        pos = self.plus_btn.mapToGlobal(self.plus_btn.rect().bottomRight())
-        self.zoom_window.move(pos.x() - self.zoom_window.width() - 20, pos.y() - self.zoom_window.height() - 10)
-        self.zoom_window.show()
-
-        self.zoom_window.destroyed.connect(lambda: setattr(self, 'zoom_window', None))
+        self.zoom_slider.setVisible(not self.zoom_slider.isVisible())
 
     def on_zoom_slider(self, value):
         self.scale_factor = value / 100.0
+        # 同步缩放窗口和立绘，避免死区
+        new_width = int(self.base_width * self.scale_factor)
+        new_height = int(self.base_height * self.scale_factor)
+        self.setFixedSize(new_width, new_height)
+        self.resize(new_width, new_height)
         self.load_pet_image(self.scale_factor)
 
     def send_message(self):
